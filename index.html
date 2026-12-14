@@ -45,6 +45,25 @@ h1{margin:0;font:700 40px/1.05 "IBM Plex Sans Arabic",sans-serif;letter-spacing:
 .or{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:14px}
 .or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
 .err{color:var(--no);font-size:14px;text-align:center;min-height:20px;margin:0}
+.saved{display:flex;flex-direction:column;gap:8px;margin-bottom:22px}
+.saved h2{font-size:13px;font-weight:500;color:var(--mute);margin:0 4px 2px}
+.sroom{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:16px;background:var(--soft);border:1.5px solid var(--line);text-align:start;width:100%;color:var(--ink)}
+.sroom b{font-weight:600;letter-spacing:3px;direction:ltr;font-size:15px}
+.sroom span{flex:1;color:var(--mute);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sroom .x{min-width:28px;height:28px;border-radius:14px;display:grid;place-items:center;color:var(--mute);font-size:18px;line-height:1;font-style:normal;padding:0 6px}
+.sroom .x.ask{background:var(--no);color:#fff;font-size:13px;font-weight:600}
+.snote{margin:2px 4px 0;font-size:12px;color:var(--mute)}
+.icon{position:relative}
+.dotn{position:absolute;top:7px;inset-inline-end:7px;width:10px;height:10px;border-radius:50%;background:var(--no);border:2px solid var(--soft)}
+.chat{display:flex;flex-direction:column;gap:6px;max-height:52dvh;min-height:120px;overflow:auto;padding:2px 0}
+.bub{max-width:80%;padding:9px 13px;border-radius:18px;font-size:15px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}
+.bub.me{align-self:flex-start;background:var(--ink);color:var(--bg);border-start-start-radius:6px}
+.bub.o{align-self:flex-end;background:var(--soft);color:var(--ink);border-start-end-radius:6px}
+.bub time{display:block;font-size:11px;opacity:.6;margin-top:2px}
+.cform{display:flex;gap:8px}
+.cform input{flex:1;height:48px;border-radius:14px;background:var(--soft);border:1.5px solid var(--line);padding:0 14px;font:inherit;color:var(--ink);outline:none}
+.cform input:focus{border-color:var(--acc)}
+.cform button{width:48px;height:48px;border-radius:14px;background:var(--ink);color:var(--bg);display:grid;place-items:center;flex:none}
 
 /* Room */
 #room{flex:1;display:flex;flex-direction:column}
@@ -197,6 +216,7 @@ li:hover .grip{color:var(--mute)}
     <h1>Two Do List</h1>
     <p class="sub">قائمة مهام واحدة، لشخصين.</p>
   </div>
+  <div id="saved" class="saved hide"></div>
   <div class="card">
     <input id="name" class="field" placeholder="اسمك" maxlength="20" autocomplete="nickname">
     <button id="create" class="btn">إنشاء غرفة</button>
@@ -205,13 +225,14 @@ li:hover .grip{color:var(--mute)}
     <button id="join" class="btn alt">دخول</button>
     <p id="err" class="err"></p>
   </div>
-  <p style="text-align:center;font-size:11px;color:var(--mute);margin-top:18px">نسخة 4</p>
+  <p style="text-align:center;font-size:11px;color:var(--mute);margin-top:18px">نسخة 6</p>
 </section>
 
 <section id="room" class="hide">
   <header>
     <div class="hl">
       <button id="back" class="icon" aria-label="رجوع"><svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button id="chatb" class="icon" aria-label="الرسائل"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="dotn hide" id="chatdot"></span></button>
       <button id="histb" class="icon" aria-label="سجل التغييرات"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
     </div>
     <button id="copy" class="roomcode" aria-label="نسخ رمز الغرفة"><small>رمز الغرفة</small><b id="rc">-----</b></button>
@@ -280,6 +301,7 @@ function fromFirestore(fs){
   const flat=d=>{const o={};for(const [k,v] of Object.entries(d)){if(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length)for(const [s,x] of Object.entries(v))o[k+'.'+s]=x;else o[k]=v}return o};
   const doc=r=>({id:r.id,get:()=>r.get(),set:d=>r.set(d),update:d=>r.update(flat(d)),delete:()=>r.delete(),onSnapshot:(n,e)=>r.onSnapshot({includeMetadataChanges:true},n,e)});
   return{
+    raw:fs,
     doc:p=>doc(fs.doc(p)),
     collection:p=>{const c=fs.collection(p);return{doc:id=>doc(id?c.doc(id):c.doc()),add:d=>c.add(d),orderBy:f=>{const q=c.orderBy(f);return{onSnapshot:(n,e)=>q.onSnapshot({includeMetadataChanges:true},n,e),get:()=>q.get()}}}}
   };
@@ -301,17 +323,15 @@ function connectDb(){
       if(!firebase.firestore)await timeout(loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore-compat.js`),20000);
       if(!firebase.apps.length){
         firebase.initializeApp(FIREBASE);
-        /* long polling works on mobile networks and proxies that break streaming */
-        firebase.firestore().settings({experimentalForceLongPolling:true,merge:true});
       }
       return fbDb=fromFirestore(firebase.firestore());
-    }catch{return null}finally{fbLoading=null}
+    }catch(e){console.warn('firebase load failed',e);return null}finally{fbLoading=null}
   })());
 }
 const dbReady=connectDb();
 const NET='تعذّر الاتصال بالسيرفر، تأكد من الإنترنت وحاول مرة ثانية';
 let db=null,room=null,items=[],members={},lists=null,cur='main',unsubs=[],timer=null,composeDue='',first=true,ready=false,dragging=false,confirmDel=null;
-let lastOrd=0,roomLog=[],days={},filter='all',sortPri=false,query='',sheetId=null,roomQ=Promise.resolve();
+let msgs=[],lastOrd=0,roomLog=[],days={},filter='all',sortPri=false,query='',sheetId=null,roomQ=Promise.resolve();
 const prev={},pings=new Set(),wasAll={};
 const DEF=[{id:'main',name:'الرئيسية'}];
 const RX=['👏','❤️','😂','🔥'];
@@ -383,9 +403,54 @@ const local={
   read(c){if(mem[c])return mem[c];try{return mem[c]=JSON.parse(ls.get('tdl-room-'+c))}catch{return null}},
   write(c,v){mem[c]=v;ls.set('tdl-room-'+c,JSON.stringify(v))}
 };
+/* rooms nobody opened for 30 days are deleted; each person can be in at most 10 */
+const DAY=864e5,KEEP=30*DAY,MAXR=10,LIMIT='limit',GONE='gone';
+const stale=d=>Date.now()-(d?.last||d?.created||Date.now())>KEEP;
+async function wipeRoom(c,dbx=db){
+  const fs=dbx?.raw;if(!fs)return;
+  for(const sub of ['items','msgs']){const q=await fs.collection(`rooms/${c}/${sub}`).get();await Promise.all(q.docs.map(d=>d.ref.delete()))}
+  await fs.doc('rooms/'+c).delete();
+}
+async function sweep(dbx){
+  const fs=dbx?.raw;if(!fs)return;
+  try{
+    const cut=Date.now()-KEEP,ids=new Set();
+    for(const f of ['last','created']){
+      const q=await fs.collection('rooms').where(f,'<',cut).limit(10).get();
+      for(const d of q.docs)if(stale(d.data()))ids.add(d.id);
+    }
+    for(const c of ids)if(c!==room)await wipeRoom(c,dbx);
+  }catch(e){console.warn('sweep',e)}
+}
+async function myRoomCount(skip){
+  const fs=(db||fbDb)?.raw;
+  if(!fs)return savedRooms().filter(r=>r.c!==skip).length;
+  const q=await fs.collection('rooms').where(new firebase.firestore.FieldPath('members',baseMe,'t'),'>',0).get();
+  const mine=q.docs.filter(d=>!stale(d.data()));
+  /* every room that counts shows in «غرفك», so it can be left from there */
+  const saved=savedRooms(),have=new Set(saved.map(r=>r.c));
+  const add=mine.filter(d=>!have.has(d.id)).map(d=>({c:d.id,n:seats(d.data().members).map(([,m])=>m.name).join(' و '),t:d.data().last||d.data().created||0}));
+  if(add.length){ls.set('tdl-rooms',JSON.stringify([...saved,...add].sort((a,b)=>b.t-a.t)));renderSaved()}
+  return mine.filter(d=>d.id!==skip).length;
+}
 async function roomExists(c){
-  if(db){const s=await db.doc('rooms/'+c).get();return s.exists}
+  if(db){
+    const s=await db.doc('rooms/'+c).get();
+    if(!s.exists)return false;
+    if(stale(s.data())){wipeRoom(c).catch(()=>{});throw GONE}
+    return true;
+  }
   return !!local.read(c);
+}
+async function leaveRoom(c){
+  const id=ls.get('tdl-me-'+c)||baseMe;
+  db=await connectDb();
+  if(db){
+    const ref=db.doc('rooms/'+c),s=await ref.get();
+    if(!s.exists)return;
+    const rest=seats(s.data().members).filter(([k])=>k!==id);
+    if(!rest.length&&db.raw)await wipeRoom(c);else await ref.update({members:{[id]:null}});
+  }else{const r=local.read(c);if(r){delete r.members[id];local.write(c,r)}}
 }
 /* a room holds two people. Someone already in it may come back, also from a new
    device by typing the same name; anyone else is turned away. */
@@ -403,9 +468,10 @@ async function saveMember(c,name){
     const ref=db.doc('rooms/'+c),s=await ref.get();
     const m=s.exists?s.data().members:{};
     pickSeat(c,m,name);
+    if(!cleanM(m)[me]&&await myRoomCount(c)>=MAXR)throw LIMIT;
     const t=cleanM(m)[me]?.t||Date.now();
-    if(s.exists)await ref.update({members:{[me]:{name,t}}});
-    else await ref.set({created:Date.now(),members:{[me]:{name,t}}});
+    if(s.exists)await ref.update({members:{[me]:{name,t}},last:Date.now()});
+    else await ref.set({created:Date.now(),last:Date.now(),members:{[me]:{name,t}}});
     /* two people joining at the same moment: the two earliest stay, a third steps back */
     const after=await ref.get();
     if(!seats(after.data()?.members).slice(0,2).some(([id])=>id===me)){
@@ -414,6 +480,7 @@ async function saveMember(c,name){
   }else{
     const r=local.read(c)||{members:{},items:{}};
     pickSeat(c,r.members,name);
+    if(!r.members[me]&&await myRoomCount(c)>=MAXR)throw LIMIT;
     r.members[me]={name,t:r.members[me]?.t||Date.now()};local.write(c,r);
   }
 }
@@ -425,7 +492,7 @@ function roomUpdate(data){
 function logAct(e){
   const entry={...e,by:me,t:Date.now()};
   roomLog=[entry,...roomLog].slice(0,40);
-  const upd={log:roomLog};
+  const upd={log:roomLog,last:Date.now()};
   if(e.a==='s'&&e.v===1&&!days[today()]){days={...days,[today()]:1};upd.days={[today()]:1}}
   roomUpdate(upd);
   if(sheetId==='hist')openHist();
@@ -440,25 +507,32 @@ async function enter(c,isNew){
   db=await connectDb();
   if(!db&&HAS_FB){err(NET);return}
   err('');
+  const forget=()=>{ls.set('tdl-rooms',JSON.stringify(savedRooms().filter(r=>r.c!==c)));if(ls.get('tdl-last')===c)ls.set('tdl-last','');renderSaved()};
   try{
-    if(!isNew&&!(await timeout(roomExists(c),20000))){err('لا توجد غرفة بهذا الرمز');return}
+    if(!isNew&&!(await timeout(roomExists(c),20000))){err('لا توجد غرفة بهذا الرمز');forget();return}
     await timeout(saveMember(c,name),20000);
-  }catch(e){err(e===FULL?'الغرفة ممتلئة، فيها شخصين':NET);return}
+  }catch(e){
+    if(e===GONE){err('الغرفة انحذفت لأنها ما انفتحت 30 يوم');forget();return}
+    if(e===LIMIT){err('وصلت الحد: 10 غرف. اطلع من غرفة قديمة من قائمة «غرفك» عشان تدخل جديدة');return}
+    if(e!==FULL)console.warn('join failed',e);
+    err(e===FULL?'الغرفة ممتلئة، فيها شخصين':NET);return;
+  }
   room=c;ls.set('tdl-last',c);location.hash='room-'+c;
   cur=ls.get('tdl-list-'+c)||'main';
   $('rc').textContent=c;$('home').classList.add('hide');$('room').classList.remove('hide');
   $('mode').textContent=db?'':'وضع محلي: القائمة محفوظة على هذا الجهاز فقط';
-  items=[];members={};lists=null;roomLog=[];days={};first=true;ready=false;render();listen();
+  items=[];members={};lists=null;roomLog=[];days={};msgs=[];first=true;ready=false;rememberRoom(c);render();listen();renderChatDot();
   setTimeout(()=>$('new').focus(),50);
 }
 
 function listen(){
   unsubs.forEach(u=>u());unsubs=[];
-  if(!db){const r=local.read(room)||{members:{},items:{}};members=cleanM(r.members);lists=r.lists||null;roomLog=r.log||[];days=r.days||{};items=Object.entries(r.items).map(([id,v])=>({id,...v}));render();ready=true;return}
+  if(!db){const r=local.read(room)||{members:{},items:{}};members=cleanM(r.members);lists=r.lists||null;roomLog=r.log||[];days=r.days||{};items=Object.entries(r.items).map(([id,v])=>({id,...v}));msgs=r.msgs||[];render();ready=true;return}
+  listenMsgs();
   clearTimeout(timer);timer=setTimeout(()=>{$('mode').textContent='جارٍ الاتصال… قد لا تكون القائمة محدّثة'},10000);
   const done=()=>{clearTimeout(timer);if($('mode').textContent.startsWith('جارٍ'))$('mode').textContent=''};
   unsubs.push(db.doc('rooms/'+room).onSnapshot(s=>{
-    const d=s.exists?s.data():{};members=Object.fromEntries(seats(d.members).slice(0,2));lists=Array.isArray(d.lists)&&d.lists.length?d.lists:null;
+    const d=s.exists?s.data():{};members=Object.fromEntries(seats(d.members).slice(0,2));rememberRoom(room);lists=Array.isArray(d.lists)&&d.lists.length?d.lists:null;
     if(!s.metadata.hasPendingWrites){roomLog=Array.isArray(d.log)?d.log:[];days=d.days||{}}
     render();if(sheetId==='hist')openHist();
   },()=>{}));
@@ -478,15 +552,15 @@ function notify(changes){
     const it={id:c.doc.id,...c.doc.data()},p=prev[it.id];
     const lname=(lists||DEF).find(l=>l.id===(it.list||'main'))?.name||'';
     if(c.type==='added'&&it.by&&it.by!==me){
-      toast(`${nameOf(it.by)||'شريكك'} أضاف «${it.text}»${it.list&&it.list!==cur?' في '+lname:''}`,nameOf(it.by));mark(it);
+      tell(`${nameOf(it.by)||'شريكك'} أضاف «${it.text}»${it.list&&it.list!==cur?' في '+lname:''}`,nameOf(it.by));mark(it);
     }else if(c.type==='modified'&&p){
       if((it.s||0)!==p.s&&it.sBy&&it.sBy!==me){
         const w=['أزال العلامة عن','علّم ✓ على','علّم ✗ على'][it.s||0];
-        toast(`${nameOf(it.sBy)||'شريكك'} ${w} «${it.text}»`,nameOf(it.sBy));mark(it);
+        tell(`${nameOf(it.sBy)||'شريكك'} ${w} «${it.text}»`,nameOf(it.sBy));mark(it);
       }else if(JSON.stringify(it.rx||{})!==p.rx){
         const old=JSON.parse(p.rx||'{}');
         const who=Object.keys(it.rx||{}).find(k=>k!==me&&it.rx[k]&&it.rx[k]!==old[k]);
-        if(who){toast(`${nameOf(who)||'شريكك'} تفاعل ${it.rx[who]} على «${it.text}»`,nameOf(who));mark(it)}
+        if(who){tell(`${nameOf(who)||'شريكك'} تفاعل ${it.rx[who]} على «${it.text}»`,nameOf(who));mark(it)}
       }
     }
   }
@@ -804,6 +878,68 @@ function openHist(){
 }
 $('histb').onclick=openHist;
 
+/* ---------- messages between the two, with a notice for the other ---------- */
+const readKey=()=>'tdl-read-'+room;
+const unread=()=>{const r=+ls.get(readKey())||0;return msgs.filter(m=>m.by!==me&&m.t>r).length};
+function renderChatDot(){
+  const n=room?unread():0;
+  $('chatdot').classList.toggle('hide',!n);
+  document.title=n&&document.hidden?`(${n}) Two Do List`:'Two Do List';
+}
+function markRead(){if(!room||!msgs.length)return;ls.set(readKey(),String(Math.max(...msgs.map(m=>m.t))));renderChatDot()}
+const canAsk=()=>'Notification' in window&&Notification.permission==='default';
+async function askPerm(){
+  try{const p=await Notification.requestPermission();toast(p==='granted'?'تم تفعيل الإشعارات 🔔':'الإشعارات مقفلة من إعدادات المتصفح')}catch{}
+  $('nperm')?.remove();
+}
+/* a system notification when the app is in the background */
+async function sysNotify(title,body){
+  renderChatDot();
+  if(!document.hidden||!('Notification' in window)||Notification.permission!=='granted')return;
+  const opt={body,tag:'tdl-'+Date.now(),dir:'rtl',lang:'ar'};
+  try{const reg=await navigator.serviceWorker?.getRegistration();if(reg){await reg.showNotification(title,opt);return}}catch{}
+  try{const n=new Notification(title,opt);n.onclick=()=>{window.focus();n.close()}}catch{}
+}
+function tell(text,who){toast(text,who);sysNotify('Two Do List',text)}
+function incoming(m){
+  const who=nameOf(m.by)||'شريكك';
+  if(sheetId!=='chat'||document.hidden)toast(`${who}: ${m.text}`,who,{label:'رد',fn:openChat});
+  sysNotify(who,m.text);
+  try{navigator.vibrate?.(80)}catch{}
+}
+function openChat(){
+  sheetId='chat';
+  $('panel').innerHTML=`<div class="grab"></div><h4>الرسائل</h4>${canAsk()?'<button class="pill" id="nperm">🔔 فعّل الإشعارات عشان توصلك الرسائل</button>':''}<div class="chat" id="chat"></div><form class="cform" id="cform"><input id="cmsg" maxlength="500" placeholder="اكتب رسالة…" autocomplete="off" enterkeyhint="send"><button aria-label="إرسال"><svg class="i" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></button></form>`;
+  $('sheet').classList.remove('hide');renderChat();markRead();
+  $('cform').onsubmit=e=>{e.preventDefault();const v=$('cmsg').value.trim();if(!v)return;$('cmsg').value='';sendMsg(v)};
+  if($('nperm'))$('nperm').onclick=askPerm;
+  setTimeout(()=>$('cmsg')?.focus(),60);
+}
+function renderChat(){
+  const box=$('chat');if(!box)return;
+  box.innerHTML=msgs.length?msgs.map(m=>`<div class="bub ${m.by===me?'me':'o'}">${esc(m.text)}<time>${m.by===me?'':esc(nameOf(m.by)||'شريكك')+' · '}${esc(ago(m.t))}</time></div>`).join(''):'<p class="emptyl">ما فيه رسائل بعد، اكتب أول رسالة 👋</p>';
+  box.scrollTop=box.scrollHeight;
+}
+async function sendMsg(text){
+  const m={text,by:me,t:Date.now()};
+  if(db){try{await db.collection('rooms/'+room+'/msgs').add(m)}catch{toast('تعذّر الإرسال')}}
+  else{const r=local.read(room);r.msgs=[...(r.msgs||[]),m].slice(-100);local.write(room,r);msgs=r.msgs;renderChat();markRead()}
+  roomUpdate({last:Date.now()});
+}
+function listenMsgs(){
+  const since=Date.now()-5000;
+  unsubs.push(db.collection('rooms/'+room+'/msgs').orderBy('t').onSnapshot(s=>{
+    if(!s.metadata.hasPendingWrites)for(const c of s.docChanges()){if(c.type!=='added')continue;const m=c.doc.data();if(m.by!==me&&m.t>since)incoming(m)}
+    msgs=s.docs.map(d=>({id:d.id,...d.data()})).slice(-100);
+    if(sheetId==='chat'){renderChat();if(!document.hidden)markRead()}else renderChatDot();
+  },()=>{}));
+}
+$('chatb').onclick=openChat;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(sheetId==='chat')markRead();renderChatDot()}});
+/* lets phones show notifications (Android needs a service worker for them) */
+if('serviceWorker' in navigator&&!window.claude?.use&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+dbReady.then(d=>{if(d){sweep(d);myRoomCount().catch(()=>{})}});
+
 /* ---------- toolbar ---------- */
 $('filter').onclick=e=>{const b=e.target.closest('[data-f]');if(!b)return;filter=b.dataset.f;for(const x of $('filter').children)x.classList.toggle('on',x===b);render()};
 $('sortb').onclick=()=>{sortPri=!sortPri;$('sortb').classList.toggle('on',sortPri);toast(sortPri?'الترتيب: الأهم أولاً':'الترتيب: ترتيبكم');render()};
@@ -826,7 +962,39 @@ $('create').onclick=async()=>{
 $('join').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(c.length!==5){err('الرمز من 5 خانات');return}enter(c,false)};
 $('code').addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'')});
 $('code').addEventListener('keydown',e=>{if(e.key==='Enter')$('join').click()});
-$('back').onclick=()=>{unsubs.forEach(u=>u());unsubs=[];room=null;closeSheet();try{history.replaceState(null,'',location.pathname+location.search)}catch{try{location.hash=''}catch{}}$('room').classList.add('hide');$('home').classList.remove('hide')};
+$('back').onclick=()=>{unsubs.forEach(u=>u());unsubs=[];room=null;closeSheet();try{history.replaceState(null,'',location.pathname+location.search)}catch{try{location.hash=''}catch{}}ls.set('tdl-last','');renderSaved();$('room').classList.add('hide');$('home').classList.remove('hide')};
+
+/* rooms this device has been in, so nobody has to remember a code */
+function savedRooms(){try{const a=JSON.parse(ls.get('tdl-rooms'));return Array.isArray(a)?a:[]}catch{return[]}}
+function rememberRoom(c){
+  if(!c)return;
+  const all=savedRooms(),old=all.find(r=>r.c===c);
+  const names=Object.values(members||{}).map(m=>m?.name).filter(Boolean).join(' و ');
+  const next=[{c,n:names||old?.n||'',t:Date.now()},...all.filter(r=>r.c!==c)].slice(0,20);
+  ls.set('tdl-rooms',JSON.stringify(next));
+}
+function renderSaved(){
+  const all=savedRooms(),box=$('saved');
+  box.classList.toggle('hide',!all.length);
+  box.innerHTML=all.length?`<h2>غرفك · ${all.length} من ${MAXR}</h2>`+all.map(r=>`<button class="sroom" data-c="${esc(r.c)}"><b>${esc(r.c)}</b><span>${esc(r.n)}</span><i class="x" data-x="${esc(r.c)}" role="button" aria-label="الخروج من الغرفة">×</i></button>`).join('')+'<p class="snote">الغرفة اللي ما تنفتح 30 يوم تنحذف تلقائياً</p>':'';
+}
+let leaveAsk=null;
+$('saved').addEventListener('click',async e=>{
+  const x=e.target.closest('[data-x]');
+  if(x){
+    e.stopPropagation();const c=x.dataset.x;
+    /* first tap asks, second tap leaves: the seat is freed and the room drops off the list */
+    if(leaveAsk!==c){leaveAsk=c;x.textContent='خروج؟';x.classList.add('ask');setTimeout(()=>{if(leaveAsk===c){leaveAsk=null;renderSaved()}},3000);return}
+    leaveAsk=null;x.textContent='…';
+    try{await timeout(leaveRoom(c),20000)}catch{err(NET);renderSaved();return}
+    ls.set('tdl-rooms',JSON.stringify(savedRooms().filter(r=>r.c!==c)));if(ls.get('tdl-last')===c)ls.set('tdl-last','');
+    renderSaved();toast('طلعت من الغرفة '+c);return;
+  }
+  const b=e.target.closest('.sroom');if(!b)return;
+  if(!$('name').value.trim()){$('code').value=b.dataset.c;err('اكتب اسمك أولاً');$('name').focus();return}
+  enter(b.dataset.c,false);
+});
+renderSaved();
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(room);toast('تم نسخ الرمز')}catch{toast('الرمز: '+room)}};
 $('new').addEventListener('input',e=>{$('cbox').classList.toggle('has',!!e.target.value.trim());renderCompose()});
 $('form').addEventListener('submit',e=>{e.preventDefault();const v=$('new').value.trim();if(!v)return;$('new').value='';$('cbox').classList.remove('has');addItem(v)});
@@ -840,8 +1008,11 @@ setInterval(()=>{if(room&&!dragging)render()},60000);
 
 /* boot */
 const h=location.hash.match(/^#room-([A-Z0-9]{5})$/);
+const last=(ls.get('tdl-last')||'').match(/^[A-Z0-9]{5}$/);
+/* opening the app goes straight back to the room you were in */
 if(h&&$('name').value)enter(h[1],false);
 else if(h)$('code').value=h[1];
+else if(last&&$('name').value)enter(last[0],false);
 }
 </script>
 </body>
