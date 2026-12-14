@@ -255,7 +255,10 @@ const ls={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v)
 const ALPHA='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const genCode=()=>Array.from({length:5},()=>ALPHA[Math.floor(Math.random()*ALPHA.length)]).join('');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const me=ls.get('tdl-me')||Math.random().toString(36).slice(2,10);ls.set('tdl-me',me);
+const baseMe=ls.get('tdl-me')||Math.random().toString(36).slice(2,10);ls.set('tdl-me',baseMe);
+let me=baseMe; /* per room: may take over one's own seat from another device */
+const cleanM=m=>Object.fromEntries(Object.entries(m||{}).filter(([,v])=>v&&v.name));
+const seats=m=>Object.entries(cleanM(m)).sort((a,b)=>a[1].t-b[1].t);
 $('name').value=ls.get('tdl-name')||'';
 
 /* ===== Firebase settings (for hosting outside Claude, e.g. GitHub Pages) =====
@@ -365,13 +368,34 @@ async function roomExists(c){
   if(db){const s=await db.doc('rooms/'+c).get();return s.exists}
   return !!local.read(c);
 }
+/* a room holds two people. Someone already in it may come back, also from a new
+   device by typing the same name; anyone else is turned away. */
+const FULL='full';
+function pickSeat(c,mem_,name){
+  me=ls.get('tdl-me-'+c)||baseMe;
+  const s=seats(mem_);
+  if(s.some(([id])=>id===me))return;
+  const same=s.find(([,m])=>m.name.trim().toLowerCase()===name.toLowerCase());
+  if(same){me=same[0];ls.set('tdl-me-'+c,me);return}
+  if(s.length>=2)throw FULL;
+}
 async function saveMember(c,name){
   if(db){
     const ref=db.doc('rooms/'+c),s=await ref.get();
-    if(s.exists)await ref.update({members:{[me]:{name,t:s.data().members?.[me]?.t||Date.now()}}});
-    else await ref.set({created:Date.now(),members:{[me]:{name,t:Date.now()}}});
+    const m=s.exists?s.data().members:{};
+    pickSeat(c,m,name);
+    const t=cleanM(m)[me]?.t||Date.now();
+    if(s.exists)await ref.update({members:{[me]:{name,t}}});
+    else await ref.set({created:Date.now(),members:{[me]:{name,t}}});
+    /* two people joining at the same moment: the two earliest stay, a third steps back */
+    const after=await ref.get();
+    if(!seats(after.data()?.members).slice(0,2).some(([id])=>id===me)){
+      await ref.update({members:{[me]:null}});throw FULL;
+    }
   }else{
-    const r=local.read(c)||{members:{},items:{}};r.members[me]={name,t:r.members[me]?.t||Date.now()};local.write(c,r);
+    const r=local.read(c)||{members:{},items:{}};
+    pickSeat(c,r.members,name);
+    r.members[me]={name,t:r.members[me]?.t||Date.now()};local.write(c,r);
   }
 }
 function roomUpdate(data){
@@ -398,7 +422,7 @@ async function enter(c,isNew){
   try{
     if(!isNew&&!(await roomExists(c))){err('لا توجد غرفة بهذا الرمز');return}
     await saveMember(c,name);
-  }catch(e){err('تعذّر الاتصال، حاول مرة أخرى');return}
+  }catch(e){err(e===FULL?'الغرفة ممتلئة، فيها شخصين':'تعذّر الاتصال، حاول مرة أخرى');return}
   room=c;ls.set('tdl-last',c);location.hash='room-'+c;
   cur=ls.get('tdl-list-'+c)||'main';
   $('rc').textContent=c;$('home').classList.add('hide');$('room').classList.remove('hide');
@@ -409,11 +433,11 @@ async function enter(c,isNew){
 
 function listen(){
   unsubs.forEach(u=>u());unsubs=[];
-  if(!db){const r=local.read(room)||{members:{},items:{}};members=r.members;lists=r.lists||null;roomLog=r.log||[];days=r.days||{};items=Object.entries(r.items).map(([id,v])=>({id,...v}));render();ready=true;return}
+  if(!db){const r=local.read(room)||{members:{},items:{}};members=cleanM(r.members);lists=r.lists||null;roomLog=r.log||[];days=r.days||{};items=Object.entries(r.items).map(([id,v])=>({id,...v}));render();ready=true;return}
   clearTimeout(timer);timer=setTimeout(()=>{$('mode').textContent='جارٍ الاتصال… قد لا تكون القائمة محدّثة'},10000);
   const done=()=>{clearTimeout(timer);if($('mode').textContent.startsWith('جارٍ'))$('mode').textContent=''};
   unsubs.push(db.doc('rooms/'+room).onSnapshot(s=>{
-    const d=s.exists?s.data():{};members=d.members||{};lists=Array.isArray(d.lists)&&d.lists.length?d.lists:null;
+    const d=s.exists?s.data():{};members=Object.fromEntries(seats(d.members).slice(0,2));lists=Array.isArray(d.lists)&&d.lists.length?d.lists:null;
     if(!s.metadata.hasPendingWrites){roomLog=Array.isArray(d.log)?d.log:[];days=d.days||{}}
     render();if(sheetId==='hist')openHist();
   },()=>{}));
