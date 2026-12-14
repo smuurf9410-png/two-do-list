@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Two Do List</title>
 <meta name="claude:search" content="Two Do List is a shared to-do list for two people. One person creates a room and the other joins with a short code; tasks live in several lists with round markers to tap done (check) or not done (cross), plus due dates typed in plain words, priorities, repeating tasks, photos, reactions, search and filters. Live notices, a weekly tally, a shared streak, a celebration when a list is finished, undo and an activity log. Clean white mobile-style design in Arabic.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Two Do">
+<meta name="theme-color" content="#0e0f12">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -60,6 +66,10 @@ h1{margin:0;font:700 40px/1.05 "IBM Plex Sans Arabic",sans-serif;letter-spacing:
 .bub.me{align-self:flex-start;background:var(--ink);color:var(--bg);border-start-start-radius:6px}
 .bub.o{align-self:flex-end;background:var(--soft);color:var(--ink);border-start-end-radius:6px}
 .bub time{display:block;font-size:11px;opacity:.6;margin-top:2px}
+.nbar{display:flex;align-items:center;gap:10px;margin:4px 0 14px;padding:12px 14px;border-radius:16px;background:var(--soft);border:1.5px solid var(--line);font-size:14px;line-height:1.45}
+.nbar p{margin:0;flex:1}
+.nbar .go{height:36px;padding:0 14px;border-radius:12px;background:var(--acc);color:#fff;font-weight:600;font-size:14px;flex:none}
+.nbar .x{width:30px;height:30px;border-radius:50%;color:var(--mute);font-size:18px;flex:none}
 .cform{display:flex;gap:8px}
 .cform input{flex:1;height:48px;border-radius:14px;background:var(--soft);border:1.5px solid var(--line);padding:0 14px;font:inherit;color:var(--ink);outline:none}
 .cform input:focus{border-color:var(--acc)}
@@ -225,7 +235,7 @@ li:hover .grip{color:var(--mute)}
     <button id="join" class="btn alt">دخول</button>
     <p id="err" class="err"></p>
   </div>
-  <p style="text-align:center;font-size:11px;color:var(--mute);margin-top:18px">نسخة 6</p>
+  <p style="text-align:center;font-size:11px;color:var(--mute);margin-top:18px">نسخة 7</p>
 </section>
 
 <section id="room" class="hide">
@@ -238,6 +248,7 @@ li:hover .grip{color:var(--mute)}
     <button id="copy" class="roomcode" aria-label="نسخ رمز الغرفة"><small>رمز الغرفة</small><b id="rc">-----</b></button>
     <div class="duo" id="duo"></div>
   </header>
+  <div class="nbar hide" id="nbar"></div>
   <nav class="tabs" id="tabs" aria-label="القوائم"></nav>
   <div class="hero">
     <h2 id="title">مهامنا</h2>
@@ -323,6 +334,8 @@ function connectDb(){
       if(!firebase.firestore)await timeout(loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore-compat.js`),20000);
       if(!firebase.apps.length){
         firebase.initializeApp(FIREBASE);
+        /* keep a copy on the phone so rooms open at once, even before the network answers */
+        try{firebase.firestore().enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch{}
       }
       return fbDb=fromFirestore(firebase.firestore());
     }catch(e){console.warn('firebase load failed',e);return null}finally{fbLoading=null}
@@ -500,29 +513,53 @@ function logAct(e){
 }
 async function saveLists(next){lists=next;renderTabs();await roomUpdate({lists:next})}
 
+let entering=false;
 async function enter(c,isNew){
+  if(entering)return; /* a second tap while joining is ignored */
+  entering=true;
+  try{await doEnter(c,isNew)}finally{entering=false}
+}
+const NONE='none';
+function joinError(e,c){
+  const forget=()=>{ls.set('tdl-rooms',JSON.stringify(savedRooms().filter(r=>r.c!==c)));if(ls.get('tdl-last')===c)ls.set('tdl-last','');renderSaved()};
+  if(e===NONE){forget();return 'لا توجد غرفة بهذا الرمز'}
+  if(e===GONE){forget();return 'الغرفة انحذفت لأنها ما انفتحت 30 يوم'}
+  if(e===LIMIT)return 'وصلت الحد: 10 غرف. اطلع من غرفة قديمة من قائمة «غرفك» عشان تدخل جديدة';
+  if(e===FULL)return 'الغرفة ممتلئة، فيها شخصين';
+  console.warn('join failed',e);return NET;
+}
+async function join(c,isNew,name){
+  if(!isNew&&!(await timeout(roomExists(c),20000)))throw NONE;
+  await timeout(saveMember(c,name),20000);
+}
+async function doEnter(c,isNew){
   const name=$('name').value.trim();
   if(!name){err('اكتب اسمك أولاً');$('name').focus();return}
   ls.set('tdl-name',name);err('جارٍ الاتصال…');
   db=await connectDb();
   if(!db&&HAS_FB){err(NET);return}
   err('');
-  const forget=()=>{ls.set('tdl-rooms',JSON.stringify(savedRooms().filter(r=>r.c!==c)));if(ls.get('tdl-last')===c)ls.set('tdl-last','');renderSaved()};
-  try{
-    if(!isNew&&!(await timeout(roomExists(c),20000))){err('لا توجد غرفة بهذا الرمز');forget();return}
-    await timeout(saveMember(c,name),20000);
-  }catch(e){
-    if(e===GONE){err('الغرفة انحذفت لأنها ما انفتحت 30 يوم');forget();return}
-    if(e===LIMIT){err('وصلت الحد: 10 غرف. اطلع من غرفة قديمة من قائمة «غرفك» عشان تدخل جديدة');return}
-    if(e!==FULL)console.warn('join failed',e);
-    err(e===FULL?'الغرفة ممتلئة، فيها شخصين':NET);return;
+  /* a room this device is already in opens at once; the seat is checked behind it */
+  if(!isNew&&savedRooms().some(r=>r.c===c)){
+    me=ls.get('tdl-me-'+c)||baseMe;
+    openRoom(c);
+    join(c,false,name).catch(e=>{
+      if(room!==c)return;
+      const m=joinError(e,c);if(m===NET)return; /* offline: the live list keeps retrying */
+      $('back').click();err(m);
+    });
+    return;
   }
+  try{await join(c,isNew,name)}catch(e){err(joinError(e,c));return}
+  openRoom(c);
+}
+function openRoom(c){
   room=c;ls.set('tdl-last',c);location.hash='room-'+c;
   cur=ls.get('tdl-list-'+c)||'main';
   $('rc').textContent=c;$('home').classList.add('hide');$('room').classList.remove('hide');
   $('mode').textContent=db?'':'وضع محلي: القائمة محفوظة على هذا الجهاز فقط';
-  items=[];members={};lists=null;roomLog=[];days={};msgs=[];first=true;ready=false;rememberRoom(c);render();listen();renderChatDot();
-  setTimeout(()=>$('new').focus(),50);
+  items=[];members={};lists=null;roomLog=[];days={};msgs=[];first=true;ready=false;closeSheet();rememberRoom(c);render();listen();renderChatDot();renderNbar();
+  if(matchMedia('(pointer:fine)').matches)setTimeout(()=>$('new').focus(),50);
 }
 
 function listen(){
@@ -542,7 +579,7 @@ function listen(){
     for(const it of items)prev[it.id]={s:it.s||0,rx:JSON.stringify(it.rx||{})};
     render();
     if(!s.metadata.fromCache){first=false;ready=true;done()}
-    if(sheetId&&sheetId!=='hist')syncSheet();
+    if(sheetId&&sheetId!=='hist'&&sheetId!=='chat')syncSheet();
   },()=>{done();$('mode').textContent='انقطع الاتصال بالقائمة المشتركة'}));
 }
 
@@ -823,6 +860,7 @@ function openItem(id){
   $('edel').onclick=()=>delItem(id);
 }
 function syncSheet(){
+  if(sheetId==='chat'||sheetId==='hist')return;
   const it=items.find(i=>i.id===sheetId);if(!it){closeSheet();return}
   if(document.activeElement!==$('etext'))$('etext').value=it.text||'';
   const mine=it.rx?.[me];
@@ -887,17 +925,43 @@ function renderChatDot(){
   document.title=n&&document.hidden?`(${n}) Two Do List`:'Two Do List';
 }
 function markRead(){if(!room||!msgs.length)return;ls.set(readKey(),String(Math.max(...msgs.map(m=>m.t))));renderChatDot()}
-const canAsk=()=>'Notification' in window&&Notification.permission==='default';
+const HAS_N='Notification' in window;
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const STANDALONE=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 async function askPerm(){
-  try{const p=await Notification.requestPermission();toast(p==='granted'?'تم تفعيل الإشعارات 🔔':'الإشعارات مقفلة من إعدادات المتصفح')}catch{}
-  $('nperm')?.remove();
+  try{
+    const p=await Notification.requestPermission();
+    if(p==='granted'){toast('تم تفعيل الإشعارات 🔔');sysNotify('Two Do List','الإشعارات شغالة ✅',true)}
+    else toast('الإشعارات مقفلة: فعّلها من إعدادات المتصفح للموقع');
+  }catch{}
+  renderNbar();
+}
+/* a bar in the room that switches notifications on, or says how to on iPhone */
+function renderNbar(){
+  const bar=$('nbar');let h='';
+  if(window.claude?.use){bar.classList.add('hide');return}
+  if(HAS_N&&Notification.permission==='default')
+    h='<p>🔔 فعّل الإشعارات عشان توصلك رسائل شريكك ومهامه</p><button class="go" id="ngo">تفعيل</button>';
+  else if(!HAS_N&&IOS&&!STANDALONE&&!ls.get('tdl-nbar-x'))
+    h='<p>📲 للإشعارات على الآيفون: اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»، وافتح التطبيق من أيقونته</p><button class="x" id="nx" aria-label="إخفاء">×</button>';
+  else if(HAS_N&&Notification.permission==='denied'&&!ls.get('tdl-nbar-d'))
+    h='<p>🔕 الإشعارات مقفلة لهذا الموقع. فعّلها من إعدادات المتصفح ← إعدادات الموقع ← الإشعارات</p><button class="x" id="nd" aria-label="إخفاء">×</button>';
+  bar.innerHTML=h;bar.classList.toggle('hide',!h);
+  if($('ngo'))$('ngo').onclick=askPerm;
+  if($('nx'))$('nx').onclick=()=>{ls.set('tdl-nbar-x','1');renderNbar()};
+  if($('nd'))$('nd').onclick=()=>{ls.set('tdl-nbar-d','1');renderNbar()};
 }
 /* a system notification when the app is in the background */
-async function sysNotify(title,body){
+async function sysNotify(title,body,always){
   renderChatDot();
-  if(!document.hidden||!('Notification' in window)||Notification.permission!=='granted')return;
+  if((!document.hidden&&!always)||!HAS_N||Notification.permission!=='granted')return;
   const opt={body,tag:'tdl-'+Date.now(),dir:'rtl',lang:'ar'};
-  try{const reg=await navigator.serviceWorker?.getRegistration();if(reg){await reg.showNotification(title,opt);return}}catch{}
+  try{
+    if(navigator.serviceWorker){
+      const reg=await timeout(navigator.serviceWorker.ready,4000);
+      await reg.showNotification(title,opt);return;
+    }
+  }catch{}
   try{const n=new Notification(title,opt);n.onclick=()=>{window.focus();n.close()}}catch{}
 }
 function tell(text,who){toast(text,who);sysNotify('Two Do List',text)}
@@ -905,14 +969,13 @@ function incoming(m){
   const who=nameOf(m.by)||'شريكك';
   if(sheetId!=='chat'||document.hidden)toast(`${who}: ${m.text}`,who,{label:'رد',fn:openChat});
   sysNotify(who,m.text);
-  try{navigator.vibrate?.(80)}catch{}
+  try{if(navigator.userActivation?.hasBeenActive)navigator.vibrate?.(80)}catch{}
 }
 function openChat(){
   sheetId='chat';
-  $('panel').innerHTML=`<div class="grab"></div><h4>الرسائل</h4>${canAsk()?'<button class="pill" id="nperm">🔔 فعّل الإشعارات عشان توصلك الرسائل</button>':''}<div class="chat" id="chat"></div><form class="cform" id="cform"><input id="cmsg" maxlength="500" placeholder="اكتب رسالة…" autocomplete="off" enterkeyhint="send"><button aria-label="إرسال"><svg class="i" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></button></form>`;
+  $('panel').innerHTML=`<div class="grab"></div><h4>الرسائل</h4><div class="chat" id="chat"></div><form class="cform" id="cform"><input id="cmsg" maxlength="500" placeholder="اكتب رسالة…" autocomplete="off" enterkeyhint="send"><button aria-label="إرسال"><svg class="i" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></button></form>`;
   $('sheet').classList.remove('hide');renderChat();markRead();
   $('cform').onsubmit=e=>{e.preventDefault();const v=$('cmsg').value.trim();if(!v)return;$('cmsg').value='';sendMsg(v)};
-  if($('nperm'))$('nperm').onclick=askPerm;
   setTimeout(()=>$('cmsg')?.focus(),60);
 }
 function renderChat(){
@@ -937,7 +1000,7 @@ function listenMsgs(){
 $('chatb').onclick=openChat;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(sheetId==='chat')markRead();renderChatDot()}});
 /* lets phones show notifications (Android needs a service worker for them) */
-if('serviceWorker' in navigator&&!window.claude?.use&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator&&!window.claude?.use&&window.isSecureContext)navigator.serviceWorker.register('sw.js').catch(()=>{});
 dbReady.then(d=>{if(d){sweep(d);myRoomCount().catch(()=>{})}});
 
 /* ---------- toolbar ---------- */
