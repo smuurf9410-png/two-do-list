@@ -258,7 +258,36 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const me=ls.get('tdl-me')||Math.random().toString(36).slice(2,10);ls.set('tdl-me',me);
 $('name').value=ls.get('tdl-name')||'';
 
-const dbReady=Promise.race([(async()=>{try{return window.claude?.use?await claude.use('db'):null}catch{return null}})(),new Promise(r=>setTimeout(()=>r(null),8000))]);
+/* ===== Firebase settings (for hosting outside Claude, e.g. GitHub Pages) =====
+   Paste your project's config here. Inside Claude the built-in shared db is used instead. */
+const FIREBASE={
+  apiKey:"",
+  authDomain:"",
+  projectId:"",
+  appId:""
+};
+/* wrap Firestore so it behaves like the Claude db the app was written for:
+   update() of a nested object merges into it instead of replacing it */
+function fromFirestore(fs){
+  const flat=d=>{const o={};for(const [k,v] of Object.entries(d)){if(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length)for(const [s,x] of Object.entries(v))o[k+'.'+s]=x;else o[k]=v}return o};
+  const doc=r=>({id:r.id,get:()=>r.get(),set:d=>r.set(d),update:d=>r.update(flat(d)),delete:()=>r.delete(),onSnapshot:(n,e)=>r.onSnapshot({includeMetadataChanges:true},n,e)});
+  return{
+    doc:p=>doc(fs.doc(p)),
+    collection:p=>{const c=fs.collection(p);return{doc:id=>doc(id?c.doc(id):c.doc()),add:d=>c.add(d),orderBy:f=>{const q=c.orderBy(f);return{onSnapshot:(n,e)=>q.onSnapshot({includeMetadataChanges:true},n,e),get:()=>q.get()}}}}
+  };
+}
+const loadJs=src=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)});
+const dbReady=(async()=>{
+  if(window.claude?.use)return Promise.race([(async()=>{try{return await claude.use('db')}catch{return null}})(),new Promise(r=>setTimeout(()=>r(null),8000))]);
+  if(!FIREBASE.apiKey||!FIREBASE.projectId)return null;
+  try{
+    const v='10.12.2';
+    await loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-app-compat.js`);
+    await loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore-compat.js`);
+    firebase.initializeApp(FIREBASE);
+    return fromFirestore(firebase.firestore());
+  }catch{return null}
+})();
 let db=null,room=null,items=[],members={},lists=null,cur='main',unsubs=[],timer=null,composeDue='',first=true,ready=false,dragging=false,confirmDel=null;
 let lastOrd=0,roomLog=[],days={},filter='all',sortPri=false,query='',sheetId=null,roomQ=Promise.resolve();
 const prev={},pings=new Set(),wasAll={};
