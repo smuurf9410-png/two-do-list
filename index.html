@@ -8,10 +8,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+/* plain colours for phones without light-dark() (iOS before 17.5) */
+:root{color-scheme:light dark;--bg:#ffffff;--soft:#f4f5f7;--line:#e8e9ed;--ink:#111318;--mute:#8a8f99;--acc:#3d5afe;--ok:#12b76a;--no:#f04438;--warn:#f79009}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0f12;--soft:#17191e;--line:#262932;--ink:#f2f3f5;--mute:#7d828c;--acc:#7086ff;--ok:#32d583;--no:#f97066;--warn:#fdb022}}
+@supports (color:light-dark(red,red)){
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#0e0f12);--soft:light-dark(#f4f5f7,#17191e);--line:light-dark(#e8e9ed,#262932);
 --ink:light-dark(#111318,#f2f3f5);--mute:light-dark(#8a8f99,#7d828c);
---acc:light-dark(#3d5afe,#7086ff);--ok:light-dark(#12b76a,#32d583);--no:light-dark(#f04438,#f97066);--warn:light-dark(#f79009,#fdb022)}
+--acc:light-dark(#3d5afe,#7086ff);--ok:light-dark(#12b76a,#32d583);--no:light-dark(#f04438,#f97066);--warn:light-dark(#f79009,#fdb022)}}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Arabic",system-ui,sans-serif;overflow-x:clip;min-height:100dvh}
@@ -201,6 +205,7 @@ li:hover .grip{color:var(--mute)}
     <button id="join" class="btn alt">دخول</button>
     <p id="err" class="err"></p>
   </div>
+  <p style="text-align:center;font-size:11px;color:var(--mute);margin-top:18px">نسخة 4</p>
 </section>
 
 <section id="room" class="hide">
@@ -280,17 +285,31 @@ function fromFirestore(fs){
   };
 }
 const loadJs=src=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)});
-const dbReady=(async()=>{
+const HAS_FB=!!(FIREBASE.apiKey&&FIREBASE.projectId);
+const timeout=(p,ms)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no('timeout'),ms))]);
+let fbDb=null,fbLoading=null;
+/* with Firebase configured the app never falls back to this-device-only: a failed
+   load is reported and tried again on the next tap */
+function connectDb(){
   if(window.claude?.use)return Promise.race([(async()=>{try{return await claude.use('db')}catch{return null}})(),new Promise(r=>setTimeout(()=>r(null),8000))]);
-  if(!FIREBASE.apiKey||!FIREBASE.projectId)return null;
-  try{
-    const v='10.12.2';
-    await loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-app-compat.js`);
-    await loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore-compat.js`);
-    firebase.initializeApp(FIREBASE);
-    return fromFirestore(firebase.firestore());
-  }catch{return null}
-})();
+  if(!HAS_FB)return Promise.resolve(null);
+  if(fbDb)return Promise.resolve(fbDb);
+  return fbLoading||(fbLoading=(async()=>{
+    try{
+      const v='10.12.2';
+      if(!window.firebase)await timeout(loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-app-compat.js`),20000);
+      if(!firebase.firestore)await timeout(loadJs(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore-compat.js`),20000);
+      if(!firebase.apps.length){
+        firebase.initializeApp(FIREBASE);
+        /* long polling works on mobile networks and proxies that break streaming */
+        firebase.firestore().settings({experimentalForceLongPolling:true,merge:true});
+      }
+      return fbDb=fromFirestore(firebase.firestore());
+    }catch{return null}finally{fbLoading=null}
+  })());
+}
+const dbReady=connectDb();
+const NET='تعذّر الاتصال بالسيرفر، تأكد من الإنترنت وحاول مرة ثانية';
 let db=null,room=null,items=[],members={},lists=null,cur='main',unsubs=[],timer=null,composeDue='',first=true,ready=false,dragging=false,confirmDel=null;
 let lastOrd=0,roomLog=[],days={},filter='all',sortPri=false,query='',sheetId=null,roomQ=Promise.resolve();
 const prev={},pings=new Set(),wasAll={};
@@ -415,14 +434,16 @@ function logAct(e){
 async function saveLists(next){lists=next;renderTabs();await roomUpdate({lists:next})}
 
 async function enter(c,isNew){
-  db=await dbReady;
   const name=$('name').value.trim();
   if(!name){err('اكتب اسمك أولاً');$('name').focus();return}
-  ls.set('tdl-name',name);err('');
+  ls.set('tdl-name',name);err('جارٍ الاتصال…');
+  db=await connectDb();
+  if(!db&&HAS_FB){err(NET);return}
+  err('');
   try{
-    if(!isNew&&!(await roomExists(c))){err('لا توجد غرفة بهذا الرمز');return}
-    await saveMember(c,name);
-  }catch(e){err(e===FULL?'الغرفة ممتلئة، فيها شخصين':'تعذّر الاتصال، حاول مرة أخرى');return}
+    if(!isNew&&!(await timeout(roomExists(c),20000))){err('لا توجد غرفة بهذا الرمز');return}
+    await timeout(saveMember(c,name),20000);
+  }catch(e){err(e===FULL?'الغرفة ممتلئة، فيها شخصين':NET);return}
   room=c;ls.set('tdl-last',c);location.hash='room-'+c;
   cur=ls.get('tdl-list-'+c)||'main';
   $('rc').textContent=c;$('home').classList.add('hide');$('room').classList.remove('hide');
@@ -797,9 +818,9 @@ $('q').addEventListener('keydown',e=>{if(e.key==='Escape')toggleSearch(false)});
 /* ---------- events ---------- */
 $('create').onclick=async()=>{
   $('create').disabled=true;
-  db=await dbReady;
+  db=await connectDb();
   let c=genCode();
-  try{for(let i=0;i<4&&await roomExists(c);i++)c=genCode()}catch{}
+  try{if(db)for(let i=0;i<4&&await timeout(roomExists(c),20000);i++)c=genCode()}catch{}
   await enter(c,true);$('create').disabled=false;
 };
 $('join').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(c.length!==5){err('الرمز من 5 خانات');return}enter(c,false)};
